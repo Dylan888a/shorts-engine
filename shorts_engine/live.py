@@ -182,7 +182,7 @@ class Live:
                 self.patch(row, state="reserved", record=record)
                 active["uploads"] += 1
                 releases[slot_date] += 1
-                payload = youtube_payload(row, approved)
+                payload = youtube_payload(row, approved, record.get("category_id", "27"))
                 try:
                     video_id = self.youtube.upload(path, payload, self.ensure_live)
                 except EngineError:
@@ -254,13 +254,13 @@ def metadata_from_row(row):
     return validate_metadata(record)
 
 
-def youtube_payload(row, meta):
+def youtube_payload(row, meta, category_id="27"):
     publish = parse_time(row["target"])
     description = meta["description"]
     if meta["hashtags"]:
         description += "\n\n" + " ".join(meta["hashtags"])
     return {
-        "snippet": {"title": meta["title"], "description": description, "categoryId": "27",
+        "snippet": {"title": meta["title"], "description": description, "categoryId": category_id,
                     "defaultAudioLanguage": "en", "tags": ["shorts-engine-" + row["id"]]},
         "status": {"privacyStatus": "private", "publishAt": timestamp(publish),
                    "selfDeclaredMadeForKids": meta["kids"], "containsSyntheticMedia": meta["synthetic"],

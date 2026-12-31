@@ -12,6 +12,8 @@ from shorts_engine.cli import main
 from shorts_engine.core import (EngineError, GateError, approval_revision, batch_slots,
                                 load_config, local_time_rule, validate_config, validate_episode, validate_footage)
 from shorts_engine.live import youtube_payload
+from shorts_engine.media import captions
+from shorts_engine.pitch import coordinate
 
 
 class GateTests(unittest.TestCase):
@@ -63,6 +65,20 @@ class GateTests(unittest.TestCase):
         target = targets[0]
         self.assertFalse(local_time_rule(target + timedelta(minutes=1), target))
         self.assertTrue(local_time_rule(target - timedelta(minutes=30), target))
+
+    def test_silent_pitch_caption_keeps_the_full_opening_question(self):
+        episode = {"beats": [{"speech": "Penalty or indirect free kick?", "pitch": {}}]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            captions(episode, [3.2], path, voiced=False)
+            cues = json.loads((path / "captions.json").read_text())
+            self.assertEqual(cues, [{"text": "Penalty or indirect free kick?", "start": 0, "end": 3.2}])
+            self.assertIn(r"{\pos(112,1452)}", (path / "captions.ass").read_text())
+
+    def test_pitch_coordinates_hold_off_field_input(self):
+        self.assertEqual(coordinate([50, 50]), (502, 825))
+        with self.assertRaisesRegex(GateError, "Pitch coordinates"):
+            coordinate([0, 101])
 
     @patch.dict("os.environ", {"GOOGLE_REFRESH_TOKEN": ""})
     @patch("shorts_engine.cli.Live", side_effect=AssertionError("An external client was started"))

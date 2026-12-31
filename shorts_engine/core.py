@@ -97,8 +97,14 @@ def validate_config(config):
     if len(set(times)) != len(times) or max(counts.values()) > cap:
         raise EngineError("Posting slots must be unique and obey DAILY_CAP")
     voice = config.get("VOICE", {})
+    if type(voice.get("enabled", True)) is not bool:
+        raise EngineError("VOICE.enabled must be true or false")
     if voice.get("model") != VOICE_ID or not 0 <= int(voice.get("speaker", 0)) < 904:
         raise EngineError("Choose a speaker from the bundled LibriTTS high voice model")
+    if config.get("VIDEO_STYLE", "default") not in ("default", "football_pitch"):
+        raise EngineError("VIDEO_STYLE must be default or football_pitch")
+    if not re.fullmatch(r"[1-9]\d?", str(config.get("YOUTUBE_CATEGORY_ID", "27"))):
+        raise EngineError("YOUTUBE_CATEGORY_ID must be a YouTube category number")
     return config
 
 
@@ -216,7 +222,10 @@ def validate_footage(footage, recent):
 
 
 def approval_revision(row, metadata):
-    return fingerprint([row["id"], row["target"], row["video_sha"], row["thumb_sha"], metadata])[:20]
+    values = [row["id"], row["target"], row["video_sha"], row["thumb_sha"]]
+    if "category_id" in row:
+        values.append(row["category_id"])
+    return fingerprint([*values, metadata])[:20]
 
 
 def local_time_rule(now, target, ahead=75):

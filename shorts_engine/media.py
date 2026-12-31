@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import textwrap
 import urllib.request
 import wave
 
@@ -12,6 +13,7 @@ from PIL import Image, ImageDraw, ImageFont
 from .core import (EngineError, FPS, GateError, RENDER_HEIGHT, RENDER_WIDTH, VOICE_ID,
                    fingerprint, norm, required, sha_file, validate_footage)
 from .services import stock_clip
+from .pitch import ball_overlay, draw_scene
 
 
 MODEL_REV = "b35e8d70c72a6e090b48d2886a80bce91d8a9593"
@@ -89,6 +91,20 @@ class Narrator:
         required(5 <= sum(times) <= 59.5, "duration", "Narrated cut exceeds the supported length")
         json_file(directory / "timing.json", times)
         return times
+
+
+def silent_timing(episode, directory):
+    durations = []
+    for index, beat in enumerate(episode["beats"]):
+        seconds = max(2.3, 0.6 + len(beat["speech"].split()) * 0.35)
+        name = directory / f"voice-{index:02}.wav"
+        with wave.open(str(name), "wb") as file:
+            file.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+            file.writeframes(bytes(round(seconds * 24000) * 2))
+        durations.append(seconds)
+    required(5 <= sum(durations) < 59.5, "duration", "Caption reading time exceeds the cut length")
+    json_file(directory / "timing.json", durations)
+    return durations
 
 
 def font(size, bold=False):
@@ -180,6 +196,9 @@ def video_fingerprints(path):
 
 def visuals(episode, directory, recent, http=None):
     footage = []
+    motions = []
+    if any("pitch" in beat for beat in episode["beats"]):
+        ball_overlay(directory / "pitch-ball.png")
     for index, beat in enumerate(episode["beats"]):
         name = f"visual-{index:02}"
         stock = bool(http is not None and index and beat.get("stock_query"))
@@ -190,8 +209,19 @@ def visuals(episode, directory, recent, http=None):
             validate_footage([provenance], recent + [{"footage": footage}])
             footage.append(provenance)
         picture = directory / f"{name}.png"
-        diagram(episode, beat, index, len(episode["beats"]), picture, stock)
-        details = fingerprint([norm(beat["heading"]), norm(beat["detail"]), beat.get("items", [])])
+        if "pitch" in beat:
+            required(not stock, "pitch", "Pitch diagrams must use original assets")
+            try:
+                frame, motion = draw_scene(beat, index, len(episode["beats"]), episode["format"], font)
+            except (KeyError, TypeError, ValueError) as error:
+                raise GateError("pitch", "Pitch layout is missing required fields") from error
+            frame.save(picture)
+            motions.append(motion)
+        else:
+            diagram(episode, beat, index, len(episode["beats"]), picture, stock)
+            motions.append(None)
+        details = fingerprint([norm(beat["heading"]), norm(beat["detail"]),
+                               beat.get("pitch", beat.get("items", []))])
         with Image.open(picture) as image:
             generated = {"id": f"diagram:{details}", "source": "engine-generated",
                          "license": "original diagram", "kind": "diagram",
@@ -200,6 +230,7 @@ def visuals(episode, directory, recent, http=None):
         footage.append(generated)
     episode["signature"]["footage"] = footage
     json_file(directory / "provenance.json", footage)
+    json_file(directory / "motion.json", motions)
     return footage
 
 
@@ -220,7 +251,7 @@ def caption_groups(text):
     return groups
 
 
-def captions(episode, times, directory):
+def captions(episode, times, directory, *, voiced=True):
     ass = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -235,17 +266,29 @@ Style: Caption,Arial,57,&H00FFFFFF,&H00FFFFFF,&H000F1812,&H000F1812,-1,0,0,0,100
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
+    if not voiced:
+        ass = ass.replace("Caption,Arial,57", "Caption,Arial,48")
     start = 0
     cues = []
+    baseline = 1452 if any("pitch" in beat for beat in episode["beats"]) else 1350
     for beat, duration in zip(episode["beats"], times, strict=True):
-        groups = caption_groups(beat["speech"])
+        if voiced:
+            lines = [[group] for group in caption_groups(beat["speech"])]
+        else:
+            lines = []
+            for sentence in re.split(r"(?<=[.!?])\s+", beat["speech"]):
+                wrapped = textwrap.wrap(sentence, 30, break_long_words=False, break_on_hyphens=False)
+                lines.extend(wrapped[offset:offset + 2] for offset in range(0, len(wrapped), 2))
+        groups = [" ".join(group) for group in lines]
         weights = [len(group) for group in groups]
         position = start
-        for group, weight in zip(groups, weights, strict=True):
+        for group, display, weight in zip(groups, lines, weights, strict=True):
             end = position + duration * weight / sum(weights)
-            escaped = group.replace("\\", "＼").replace("{", "｛").replace("}", "｝")
+            escaped = "\\N".join(line.replace("\\", "＼").replace("{", "｛").replace("}", "｝")
+                                 for line in display)
             cues.append({"text": group, "start": round(position, 3), "end": round(end, 3)})
-            ass += "Dialogue: 0," + ass_time(position) + "," + ass_time(end) + ",Caption,,0,0,0,,{\\pos(90,1350)}" + escaped + "\n"
+            ass += ("Dialogue: 0," + ass_time(position) + "," + ass_time(end)
+                    + f",Caption,,0,0,0,,{{\\pos(112,{baseline})}}" + escaped + "\n")
             position = end
         start += duration
     required(" ".join(cue["text"] for cue in cues) == " ".join(
@@ -256,12 +299,22 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 def render(times, directory):
     paths = []
+    motion_path = directory / "motion.json"
+    motion = json.loads(motion_path.read_text(encoding="utf-8")) if motion_path.is_file() else [None] * len(times)
     for index, length in enumerate(times):
         name, audio, out = f"visual-{index:02}", f"voice-{index:02}.wav", f"beat-{index:02}.mp4"
         args = ["-loop", "1", "-framerate", str(FPS), "-i", f"{name}.png", "-i", audio]
         if (directory / f"{name}.mp4").exists():
             args.extend(["-stream_loop", "-1", "-i", f"{name}.mp4", "-filter_complex_threads", "2",
                          "-filter_complex", "[2:v]scale=635:325:force_original_aspect_ratio=increase,crop=635:325[b];[0:v][b]overlay=125:850[v]",
+                         "-map", "[v]", "-map", "1:a:0"])
+        elif motion[index]:
+            (x1, y1), (x2, y2) = motion[index]
+            animate_x = f"{x1 - 21:.2f}+({x2 - x1:.2f})*clip((t-0.35)/1.05,0,1)"
+            animate_y = f"{y1 - 21:.2f}+({y2 - y1:.2f})*clip((t-0.35)/1.05,0,1)"
+            args.extend(["-i", "pitch-ball.png", "-filter_complex_threads", "2",
+                         "-filter_complex",
+                         f"[0:v][2:v]overlay=x='{animate_x}':y='{animate_y}':enable='between(t,0.35,1.4)'[v]",
                          "-map", "[v]", "-map", "1:a:0"])
         else:
             args.extend(["-map", "0:v:0", "-map", "1:a:0"])
@@ -281,7 +334,7 @@ def thumbnail(directory):
             "-update", "1", "thumbnail.jpg"], directory)
 
 
-def verify_media(directory):
+def verify_media(directory, *, voiced=True):
     import math
     raw = command("ffprobe", ["-v", "error", "-show_format", "-show_streams", "-of", "json", "short.mp4"],
                   directory).stdout
@@ -301,12 +354,17 @@ def verify_media(directory):
     silence = re.search(r"silence_start: ([\d.]+).*?silence_end: ([\d.]+)", diagnostics, re.S)
     onset = float(silence.group(2)) if silence and float(silence.group(1)) < .12 else 0
     mean = re.search(r"mean_volume: (-?[\d.]+)", diagnostics)
-    required(mean and float(mean.group(1)) > -38 and onset < 2, "audio", "Narration is too quiet or starts too late")
+    required(mean, "audio", "Could not measure the audio track")
+    if voiced:
+        required(float(mean.group(1)) > -38 and onset < 2, "audio", "Narration is too quiet or starts too late")
+    else:
+        required(float(mean.group(1)) <= -65, "audio", "The caption-led export must remain silent")
     required("black_start:" not in diagnostics, "visual", "Render contains black frames")
     with Image.open(directory / "thumbnail.jpg") as image:
         required(image.size == (W, H), "thumbnail", "Thumbnail is missing or the aspect is wrong")
     metrics = {"duration_seconds": duration, "width": W, "height": H, "fps": FPS,
-               "audio_mean_db": float(mean.group(1)), "opening_silence_seconds": onset,
+               "audio_mean_db": float(mean.group(1)), "audio_mode": "narration" if voiced else "silent",
+               "opening_silence_seconds": onset if voiced else None,
                "video_sha": sha_file(directory / "short.mp4"), "thumb_sha": sha_file(directory / "thumbnail.jpg")}
     json_file(directory / "validation.json", metrics)
     return metrics

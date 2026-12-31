@@ -2,6 +2,7 @@ import argparse
 import logging
 import os
 from pathlib import Path
+import re
 import subprocess
 
 from google_auth_oauthlib.flow import InstalledAppFlow
@@ -9,7 +10,7 @@ from google_auth_oauthlib.flow import InstalledAppFlow
 from . import media
 from .core import EngineError, GateError, load_config, utcnow, timestamp
 from .live import Live, analytics, feedback, report
-from .production import Builder, STAGES, prepare
+from .production import Builder, STAGES, prepare, read_json
 from .services import Google, Http, SCOPES, Sheet
 
 
@@ -29,6 +30,8 @@ def parser():
         if stage in ("run-all", "prepare"):
             step.add_argument("--week", help="Batch Monday as YYYY-MM-DD")
     subs.add_parser("install-voice", help="Download the checksummed public Piper model")
+    preview = subs.add_parser("preview", help="Render a local, hand-authored batch without external APIs")
+    preview.add_argument("--input", type=Path, required=True)
     setup = subs.add_parser("bootstrap", help="Create a private queue and preview folder once")
     setup.add_argument("--client", type=Path, required=True, help="Local OAuth desktop client JSON")
     setup.add_argument("--channel", required=True, help="The new dedicated YouTube channel ID")
@@ -60,6 +63,33 @@ def dry_run(args, config):
     media.json_file(directory / "dry-run.json", {"mode": "offline-fixture", "stage": args.stage,
                                                 "time": timestamp(utcnow()), "network_calls": 0,
                                                 "uploads": 0, "email": 0})
+
+
+def render_previews(args, config):
+    drafts = read_json(args.input)["episodes"]
+    recent, results = [], []
+    ids = set()
+    for draft in drafts:
+        identity = draft["id"]
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", identity) or identity in ids:
+            raise EngineError("Preview IDs must be unique lowercase slugs")
+        ids.add(identity)
+        builder = Builder(config, args.out / identity, recent=recent)
+        try:
+            metrics, signature = builder.render_preview(draft["episode"], draft["metadata"])
+        except GateError as failure:
+            media.json_file(builder.directory / "gates.json", {"passed": False, "gate": failure.gate,
+                                                                "reason": str(failure)})
+            LOG.error("%s held by %s: %s", identity, failure.gate, failure)
+            results.append({"id": identity, "passed": False, "gate": failure.gate, "reason": str(failure)})
+            continue
+        recent.append(signature)
+        results.append({"id": identity, "passed": True, **metrics})
+        LOG.info("%s rendered, %.2fs", identity, metrics["duration_seconds"])
+    media.json_file(args.out / "preview-report.json",
+                    {"mode": "offline-preview", "episodes": results, "network_calls": 0, "uploads": 0})
+    if not results or not all(result["passed"] for result in results):
+        raise EngineError("One or more previews need review")
 
 
 def set_repo_secret(repo, name, value):
@@ -143,6 +173,8 @@ def main(argv=None):
         config = load_config(args.config)
         if args.stage == "install-voice":
             media.install_voice(Path(config["VOICE"]["model_dir"]))
+        elif args.stage == "preview":
+            render_previews(args, config)
         elif args.dry_run or (not args.live and args.stage in STAGES):
             dry_run(args, config)
         elif args.live:

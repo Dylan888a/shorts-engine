@@ -1,4 +1,4 @@
-NICHE: "TBC"
+NICHE: "Football rules and tactics"
 PAUSE: true
 TIMEZONE: Australia/Sydney
 VIDEOS_PER_WEEK: 4
@@ -9,6 +9,7 @@ POSTING_TIMES:
   - {day: Sat, time: "10:30"}
   - {day: Sun, time: "17:30"}
 VOICE:
+  enabled: false
   model: en_US-libritts-high
   speaker: 0
   model_dir: .models
@@ -16,10 +17,23 @@ VOICE:
 SCRIPT_PROVIDER: groq
 SCRIPT_MODEL: qwen/qwen3.8-27b
 STOCK_FOOTAGE: false
-SOURCE_DOMAINS: []
-SOURCES: []
+VIDEO_STYLE: football_pitch
+YOUTUBE_CATEGORY_ID: "17"
+SOURCE_DOMAINS: [www.theifab.com, www.fifatrainingcentre.com]
+SOURCES:
+  - id: ifab-offside
+    url: https://www.theifab.com/laws/latest/offside/
+    evidence: Check the attacker's position at the instant a team-mate plays the ball. An attacker nearer the opponents' goal line than both the ball and the second-last opponent in the opponents' half is in an offside position. Playing that pass makes them involved.
+  - id: ifab-back-pass
+    url: https://www.theifab.com/laws/latest/fouls-and-misconduct/
+    evidence: An indirect free kick is awarded when a goalkeeper handles the ball in their own penalty area after a team-mate deliberately kicks it to them, subject to the exception for a clear kick or attempt to release it into play.
+  - id: fifa-third-player
+    url: https://www.fifatrainingcentre.com/en/game/game-analysis/in-possession/third-player-combinations.php
+    evidence: A third player can break a defensive line in a passing combination. When the first player cannot find the runner directly, a supporting player can receive and pass to the runner from a different angle.
+  - id: fifa-switch
+    url: https://www.fifatrainingcentre.com/en/game/game-analysis/in-possession/switch-of-play.php
+    evidence: A switch of play can exploit room on the far side after a compact defence shifts toward the ball. Keeping width gives the passer an outlet.
 FORMAT_MIX:
-  walkthrough: 2
-  comparison: 1
-  mistake: 1
+  ref_call: 2
+  tactics: 2
 DERIVED_METRICS_APPROVED: false
