@@ -1,0 +1,16 @@
+{
+  "source": {"id":"fixture", "url":"urn:shorts-engine:fictional-data", "evidence":"In a fictional three-job worksheet the first two contain labour of 40 and 60. The third job's labour is unknown. Their known labour total is 100."},
+  "idea": {"topic":"A blank is not a zero", "problem":"An average can silently understate a cost when an unknown value is recorded as zero.", "format":"comparison", "hook_style":"question"},
+  "episode": {
+    "topic":"A blank is not a zero", "format":"comparison", "hook_style":"question",
+    "takeaway":"Count measured jobs instead of entered rows when averaging known costs.",
+    "contribution":{"kind":"worked_example","angle":"Compare missing labour with a recorded zero across three fictional jobs","source_ids":["fixture"],"calculation":{"a":100,"b":2,"op":"/","expected":50}},
+    "beats":[
+      {"speech":"Why did your average drop?", "heading":"Why did the average drop?", "detail":"The missing cost belongs to Job C.", "items":["Job A / $40","Job B / $60","Job C / unknown"], "source_ids":["fixture"]},
+      {"speech":"Take three jobs. The first cost forty dollars in labour. The second cost sixty. For the third, nobody entered a figure.", "heading":"Three jobs, two known costs", "detail":"The known total is $100.", "items":["$40","$60","?"], "source_ids":["fixture"]},
+      {"speech":"Put in zero, and one hundred divided by three gives you about thirty three. The sheet now assumes you paid nothing.", "heading":"Zero changes the result", "detail":"$100 ÷ 3 ≈ $33", "items":["$40","$60","$0"], "source_ids":["fixture"]},
+      {"speech":"Leave it blank until you know the cost. One hundred divided by two gives fifty, the average for the jobs you can price.", "heading":"Blank leaves it unknown", "detail":"$100 ÷ 2 = $50", "items":["$40","$60","—"], "source_ids":["fixture"]}
+    ]
+  },
+  "metadata":{"title":"Why a blank beats a zero in your job tracker","description":"A fictional three-job worksheet shows how a missing labour cost changes an average. Narrated with Piper.","hashtags":["#Spreadsheets","#SmallBusiness"],"synthetic":false,"kids":false,"paid":false}
+}

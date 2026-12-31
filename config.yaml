@@ -1,0 +1,25 @@
+NICHE: "TBC"
+PAUSE: true
+TIMEZONE: Australia/Sydney
+VIDEOS_PER_WEEK: 4
+DAILY_CAP: 2
+POSTING_TIMES:
+  - {day: Tue, time: "18:30"}
+  - {day: Thu, time: "18:30"}
+  - {day: Sat, time: "10:30"}
+  - {day: Sun, time: "17:30"}
+VOICE:
+  model: en_US-libritts-high
+  speaker: 0
+  model_dir: .models
+  pronunciations: {}
+SCRIPT_PROVIDER: groq
+SCRIPT_MODEL: qwen/qwen3.8-27b
+STOCK_FOOTAGE: false
+SOURCE_DOMAINS: []
+SOURCES: []
+FORMAT_MIX:
+  walkthrough: 2
+  comparison: 1
+  mistake: 1
+DERIVED_METRICS_APPROVED: false

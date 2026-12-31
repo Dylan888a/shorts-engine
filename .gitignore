@@ -1,0 +1,9 @@
+/output/
+/.models/
+.venv/
+__pycache__/
+*.egg-info/
+*.pyc
+.env*
+client_secret*.json
+*oauth-token*.json
