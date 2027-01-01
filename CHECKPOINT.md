@@ -17,8 +17,8 @@ This repository is public. Never put secrets, client details or private paths in
 - **Live:**
   - "Shorts production" workflow passed on its last four runs. Paused, so nothing is posted.
 - **Broken or blocked:**
-  - Nothing recorded. No open pull requests or issues.
-- **Next step:** The owner decides when to set `PAUSE: false`.
+  - Four faults (approvals, weekly report, batch preparation, lost uploads) are fixed in pull request 1, which is open. 17 tests pass. Not tested against live YouTube, Google or Groq.
+- **Next step:** The owner merges pull request 1, then decides when to set `PAUSE: false`.
 - **Owner tool:** Not recorded. Confirm with the owner before starting work.
 
 Anything marked "recorded" or "not checked" comes from earlier notes, not from a check on the date above.
