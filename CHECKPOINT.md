@@ -9,7 +9,7 @@ This repository is public. Never put secrets, client details or private paths in
 - **Machine and path:**
   - Runs in GitHub Actions (`.github/workflows/production.yml`), not on a PC.
   - Frank: no local clone found (Windows profile searched). WSL on Frank was not searched this session.
-  - Main: not checked from this session.
+  - Main: not used, all work runs on Frank.
 - **Key settings:**
   - `config.yaml`: `PAUSE: true`, `VOICE.enabled: false` (voice off), niche "Football rules and tactics", 4 videos a week, script provider Groq.
   - GitHub secrets needed (names only): `GROQ_API_KEY`, `GEMINI_API_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`, `GOOGLE_DRIVE_FOLDER_ID`, `GOOGLE_SHEET_ID`, `YOUTUBE_CHANNEL_ID`, `GMAIL_SENDER`, `GMAIL_APP_PASSWORD`, `REPORT_TO`.
