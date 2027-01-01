@@ -6,10 +6,10 @@ from pathlib import Path
 import time
 
 from . import media
-from .core import (GateError, HOOKS, approval_revision, batch_slots, fingerprint,
+from .core import (EngineError, GateError, HOOKS, approval_revision, batch_slots, fingerprint,
                    next_batch, required, source_map, timestamp, utcnow, validate_episode,
                    validate_metadata)
-from .services import ScriptProvider, TABS, secret
+from .services import APIError, ScriptProvider, TABS, secret
 
 
 STAGES = ("ideas", "script", "voice", "visuals", "captions", "render", "metadata", "thumbnail", "check")
@@ -220,6 +220,7 @@ def prepare(config, live, out, week=None):
     formats = formats_for(config, live.sheet)
     folder = secret("GOOGLE_DRIVE_FOLDER_ID")
     hook_counts = Counter()
+    unfinished = []
     used_hooks = [json.loads(row["record"])["signature"]["hook"] for row in queue
                   if row["batch"] == str(week) and row["record"]]
     hook_counts.update(used_hooks)
@@ -230,6 +231,7 @@ def prepare(config, live, out, week=None):
         previous = recent[-1].get("hook") if recent else None
         hook = min((hook for hook in HOOKS if hook != previous), key=lambda hook: hook_counts[hook])
         builder = Builder(config, out / identity, http=live.http, recent=recent)
+        metrics = None
         for attempt in range(2):
             try:
                 if attempt:
@@ -238,12 +240,22 @@ def prepare(config, live, out, week=None):
                 break
             except GateError as failure:
                 live.gate(identity, failure.gate, str(failure), "retry" if not attempt else "skipped")
-        else:
+            except APIError as failure:
+                # One provider outage must not cost the rest of the week's episodes.
+                live.log("API error", identity, str(failure))
+                unfinished.append(identity)
+                break
+        if metrics is None:
             continue
         episode = read_json(builder.directory / "script.json")
         metadata = read_json(builder.directory / "metadata.json")
-        video, video_url = live.google.put_file(folder, builder.directory / "short.mp4", "video/mp4")
-        thumb, thumb_url = live.google.put_file(folder, builder.directory / "thumbnail.jpg", "image/jpeg")
+        try:
+            video, video_url = live.google.put_file(folder, builder.directory / "short.mp4", "video/mp4")
+            thumb, thumb_url = live.google.put_file(folder, builder.directory / "thumbnail.jpg", "image/jpeg")
+        except APIError as failure:
+            live.log("API error", identity, str(failure))
+            unfinished.append(identity)
+            continue
         target_string = timestamp(target)
         record = {**metrics, "signature": episode["signature"], "format": episode["format"],
                   "category_id": str(config.get("YOUTUBE_CATEGORY_ID", "27")),
@@ -257,3 +269,5 @@ def prepare(config, live, out, week=None):
         recent.append(episode["signature"])
         hook_counts[hook] += 1
         live.log("prepared", identity, "Private preview ready")
+    if unfinished:
+        raise EngineError("Run prepare again for episodes stopped by a service error: " + ", ".join(unfinished))
