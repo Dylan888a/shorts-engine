@@ -12,6 +12,7 @@ from .services import APIError, Google, Http, Sheet, YouTube, latest_pause, send
 
 LOG = logging.getLogger(__name__)
 BASE_METRICS = "views,averageViewDuration,subscribersGained"
+RECONCILE_GRACE = timedelta(days=1)
 
 
 class Live:
@@ -141,6 +142,9 @@ class Live:
                         record["video_id"] = found["id"]
                         self.patch(row, state="scheduled", record=record)
                         self.confirm_row(row, record, found["id"], channel["id"])
+                    elif parse_time(row["target"]) + RECONCILE_GRACE < now:
+                        self.patch(row, state="held", reason="No matching upload was found. Check Studio before any retry")
+                        self.log("missed slot", row["id"], "Reserved upload was never found on the channel")
                     continue
                 if row["state"] == "scheduled":
                     item = self.confirm_row(row, record, record["video_id"], channel["id"])
@@ -158,10 +162,11 @@ class Live:
                     self.patch(row, state="held", reason="The review or dispatch window has passed")
                     self.log("missed slot", row["id"], "Review or scheduling window elapsed")
                     continue
-                if row["approval"] == "REJECT":
+                approval = str(row["approval"]).strip()
+                if approval.upper() == "REJECT":
                     self.patch(row, state="rejected", reason="Rejected during owner review")
                     continue
-                if row["approval"] != revision or not local_time_rule(now, target):
+                if approval != revision or not local_time_rule(now, target):
                     continue
                 slot_date = target.astimezone(SYDNEY).date()
                 if active["uploads"] >= self.config["DAILY_CAP"] or releases[slot_date] >= self.config["DAILY_CAP"]:
@@ -172,7 +177,7 @@ class Live:
                 self.google.get_file(record["video"], path)
                 required(sha_file(path) == record["video_sha"], "approval", "Approved video file changed")
                 current = self.fresh_approval(row)
-                required(current["approval"] == revision and metadata_from_row(current) == approved
+                required(str(current["approval"]).strip() == revision and metadata_from_row(current) == approved
                          and current["target"] == row["target"] and current["record"] == row["record"],
                          "approval", "Video or approval changed before dispatch")
                 self.ensure_live()
@@ -269,6 +274,17 @@ def youtube_payload(row, meta, category_id="27"):
     }
 
 
+def shorts_totals(rows):
+    """Add up daily Shorts rows. Average view duration is weighted by views."""
+    if not rows:
+        return {}
+    totals = {key: sum(row[key] for row in rows) for key in ("views", "engagedViews", "subscribersGained")
+              if key in rows[0]}
+    watched = sum(row["views"] * row["averageViewDuration"] for row in rows)
+    totals["averageViewDuration"] = round(watched / totals["views"]) if totals["views"] else 0
+    return totals
+
+
 def analytics(live):
     channel = live.youtube.channel()
     today = utcnow().astimezone(PACIFIC).date()
@@ -277,29 +293,30 @@ def analytics(live):
     results = {"start": str(start), "requested_through": str(end),
                "subscriber_total": channel["statistics"].get("subscriberCount", "hidden")}
     metrics = BASE_METRICS + ",engagedViews"
+    # YouTube documents creatorContentType as a dimension, not a filter, so Shorts are picked out here.
+    by_type = {"dimensions": "day,creatorContentType", "sort": "day"}
     try:
-        daily = live.youtube.analytics(start, end, metrics, dimensions="day", sort="day",
-                                       filters="creatorContentType==SHORTS")
+        daily = live.youtube.analytics(start, end, metrics, **by_type)
     except APIError as error:
         if error.status != 400:
             raise
         metrics = BASE_METRICS
-        daily = live.youtube.analytics(start, end, metrics, dimensions="day", sort="day",
-                                       filters="creatorContentType==SHORTS")
+        daily = live.youtube.analytics(start, end, metrics, **by_type)
     results["complete_through"] = daily[-1]["day"] if daily else None
     results["totals"] = {}
     results["top"], results["bottom"] = [], []
     if daily:
         through = date.fromisoformat(results["complete_through"])
-        totals = live.youtube.analytics(start, through, metrics, filters="creatorContentType==SHORTS")
-        results["totals"] = totals[0] if totals else {}
+        results["totals"] = shorts_totals(
+            [row for row in daily if str(row["creatorContentType"]).upper() == "SHORTS"])
         history = [r for r in live.sheet.rows("History") if parse_time(r["published"]).astimezone(PACIFIC).date() < through]
         ids = {row["video_id"]: row["id"] for row in history[-100:]}
         if ids:
-            for label, order in (("top", "-views"), ("bottom", "views")):
-                rows = live.youtube.analytics(start, through, metrics, dimensions="video", sort=order,
-                                              filters="video==" + ",".join(ids), maxResults=3)
-                results[label] = [{**row, "episode": ids.get(row["video"], row["video"])} for row in rows]
+            # Top-video reports only sort from highest to lowest, so the lowest three come off the end.
+            rows = live.youtube.analytics(start, through, metrics, dimensions="video", sort="-views",
+                                          filters="video==" + ",".join(ids), maxResults=len(ids))
+            ranked = [{**row, "episode": ids.get(row["video"], row["video"])} for row in rows]
+            results["top"], results["bottom"] = ranked[:3], ranked[::-1][:3]
     live.sheet.clear("Analytics cache")
     live.sheet.append("Analytics cache", [str(today), json.dumps(results)])
     return results
